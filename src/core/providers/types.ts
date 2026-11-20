@@ -329,7 +329,24 @@ export interface ProviderCommandLoader {
   watchCommands?(context: ProviderCommandLoaderContext, onChange: () => void): Promise<void>;
 }
 
+/** Account quota is independent of the selected conversation. */
+export interface ProviderRateLimitState {
+  status: 'ready' | 'unavailable';
+  windows: ReadonlyArray<{
+    durationMinutes: number;
+    remainingPercent: number;
+    usedPercent: number;
+    resetsAt: number | null;
+  }>;
+}
+
+export interface ProviderRateLimitService {
+  subscribe(listener: (state: ProviderRateLimitState) => void): () => void;
+  refresh(): Promise<void>;
+}
+
 export interface ProviderWorkspaceServices {
+  rateLimitService?: ProviderRateLimitService;
   startRuntime?(): Promise<void>;
   onAgentSkillsChanged?(): Promise<void> | void;
   commandCatalog?: ProviderCommandCatalog | null;

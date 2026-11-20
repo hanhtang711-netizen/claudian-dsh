@@ -285,6 +285,12 @@ export class DeepSeekExecutionSession implements ProviderExecutionSession {
       const excerpts = oldQueue.slice(0, 3).map(item => deepseekText(item.content).replace(/\s+/g, ' ').slice(0, 160)).join('; ');
       throw new AdmissionError(`DeepSeek has ${oldQueue.length} pending message${oldQueue.length === 1 ? '' : 's'} from an earlier session: ${excerpts}. Use Escape or Stop to discard these ${oldQueue.length} pending messages, then resend your draft.`);
     }
+    const text = input.input.filter(block => block.type === 'text').map(block => block.text).join('\n');
+    const compact = /^\/compact(?:\s|$)/.test(text);
+    if (!compact) {
+      await this.takeOverAutomaticTurn();
+      this.assertRequest(requested);
+    }
     const desired = permissionFor(input);
     const current = this.permission ??= await readDeepSeekPermission(lease.client, this.nativeId!);
     if (current !== desired) {
@@ -297,8 +303,7 @@ export class DeepSeekExecutionSession implements ProviderExecutionSession {
     this.assertRequest(requested);
     await this.selectModel(input);
     this.assertRequest(requested);
-    const text = input.input.filter(block => block.type === 'text').map(block => block.text).join('\n');
-    if (/^\/compact(?:\s|$)/.test(text)) {
+    if (compact) {
       if (input.input.some(block => block.type === 'image') || input.context?.linkedContent || input.context?.sessionReferences?.length || input.context?.selections?.length) throw new AdmissionError('DeepSeek /compact does not accept attachments or linked context.');
       if (!observer.permissionBoundaryAvailable()) throw new AdmissionError('Use Stop before compacting an active DeepSeek conversation.');
       requested.command = true;
@@ -317,6 +322,9 @@ export class DeepSeekExecutionSession implements ProviderExecutionSession {
     }
     await lease.writePrompt(this.nativeId!, prompt);
     if (!isDeepSeekAuxiliaryPreset(this.binding!.preset)) await lease.writeCodeMode(decodeDeepSeekConfig(this.host.config).codeMode);
+    this.assertRequest(requested);
+    // An automatic turn can start during model selection or the prompt-file write.
+    await this.takeOverAutomaticTurn();
     this.assertRequest(requested);
     requested.delivery = 'sending';
     const response = await lease.client.call('session/prompt', { request: {
@@ -899,6 +907,7 @@ export class DeepSeekExecutionSession implements ProviderExecutionSession {
         const item = queued();
         if (item) {
           if (await this.removeQueued(this.nativeId!, item.id)) {
+            if (requested.channel.isCancellationRequested) await this.takeOverAutomaticTurn();
             requested.channel.finish(unsent && !requested.channel.isCancellationRequested
               ? { type: 'execution_error', category: 'configuration', recoverable: true, message: unsent } : { type: 'cancelled' });
             return;
@@ -960,6 +969,19 @@ export class DeepSeekExecutionSession implements ProviderExecutionSession {
       steer.withdrawal = undefined;
     });
     return steer.withdrawal;
+  }
+
+  private async takeOverAutomaticTurn(): Promise<void> {
+    if (this.turn?.owner !== 'background') return;
+    // Once the user has superseded automatic work, withdrawing the new input does not undo Stop.
+    const task = this.stopBackground(this.lifetime.signal);
+    this.stopTask = task;
+    try {
+      await task;
+    } finally {
+      if (this.stopTask === task) this.stopTask = undefined;
+      this.publish();
+    }
   }
 
   private async stopBackground(signal?: AbortSignal): Promise<void> {

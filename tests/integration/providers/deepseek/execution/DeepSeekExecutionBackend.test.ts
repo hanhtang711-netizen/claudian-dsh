@@ -492,7 +492,7 @@ it('admits the next request sent from the previous request\'s terminal event', a
   await until(() => session.getStatus() === 'idle');
 });
 
-it('removes only a cancelled queued request and preserves the automatic turn', async () => {
+it('stops the automatic turn when the user cancels a queued request', async () => {
   create(); const run = session.execute(request());
   const events: ProviderExecutionEvent[] = [];
   const done = collect(run.events, events);
@@ -503,12 +503,83 @@ it('removes only a cancelled queued request and preserves the automatic turn', a
   peer.send('session/control', { type: 'projection', sessionId: 'root', seq: ++seq, changes: [{ key: 'inbox', val: { 'next-turn': inbox } }] });
   run.cancel(); await done;
   expect(peer.calls.filter(c => c.method === 'session/updateQueue')).toMatchObject([{ args: { request: { itemId: 'ours' } } }]);
-  expect(peer.calls.some(c => c.method === 'session/cancel')).toBe(false);
+  expect(peer.calls.some(c => c.method === 'session/cancel')).toBe(true);
   expect(events.at(-1)?.type).toBe('cancelled');
-  expect(session.hasBackgroundWork?.()).toBe(true);
-  answer('still automatic', 1);
   await until(() => !session.hasBackgroundWork?.());
   expect(sessionEvents.filter(e => e.type === 'background_turn_completed')).toHaveLength(1);
+});
+
+it('stops an automatic turn before admitting new input instead of queuing it behind invisible work', async () => {
+  create(); await completeRequest();
+  begin();
+  event('assistant/message', { turn: nativeTurn, step: 0, message: { content: [{ type: 'text', text: 'old automatic work' }] } });
+  await until(() => sessionEvents.some(e => e.type === 'background_turn_started'));
+  const before = peer.calls.length;
+  const run = session.execute(request('new instructions'));
+  const events: ProviderExecutionEvent[] = [];
+  const done = collect(run.events, events);
+  await until(() => peer.calls.some(c => c.method === 'session/prompt' && nativeRequest(c.args).requestId === run.executionId));
+  const calls = peer.calls.slice(before);
+  expect(calls.findIndex(c => c.method === 'session/cancel')).toBeGreaterThanOrEqual(0);
+  expect(calls.findIndex(c => c.method === 'session/cancel')).toBeLessThan(calls.findIndex(c => c.method === 'session/prompt'));
+  expect(sessionEvents.filter(e => e.type === 'background_turn_completed')).toHaveLength(1);
+  begin(run.executionId); answer('new instructions accepted'); await done;
+  expect(events.filter(e => e.type === 'text_delta')).toMatchObject([{ text: 'new instructions accepted' }]);
+  expect(events.at(-1)?.type).toBe('turn_completed');
+});
+
+it('finishes stopping automatic work when the new request is cancelled during takeover', async () => {
+  create(); await completeRequest();
+  begin();
+  event('assistant/message', { turn: nativeTurn, step: 0, message: { content: [{ type: 'text', text: 'automatic work' }] } });
+  let jobs = [{ id: 'sampling', owner: 'root', status: 'running' }];
+  const ordinaryOpen = peer.onOpen;
+  peer.onOpen = (endpoint, args, send) => endpoint === 'job/list' ? send({ type: 'rows', jobs }) : ordinaryOpen(endpoint, args, send);
+  peer.send('job/list', { type: 'rows', jobs }, jobsOf('root'));
+  await until(() => sessionEvents.some(e => e.type === 'background_turn_started'));
+  const stopping = deferred<unknown>();
+  const ordinary = peer.onCall;
+  peer.onCall = (method, args) => {
+    if (method === 'session/cancel') return stopping.promise;
+    if (method === 'job/kill') {
+      jobs = [{ id: 'sampling', owner: 'root', status: 'killed' }];
+      peer.send('job/list', { type: 'rows', jobs }, jobsOf('root'));
+      return { status: 'requested' };
+    }
+    return ordinary(method, args);
+  };
+  const run = session.execute(request('new instructions'));
+  const events: ProviderExecutionEvent[] = [];
+  const done = collect(run.events, events);
+  await until(() => peer.calls.some(c => c.method === 'session/cancel'));
+  run.cancel();
+  event('turn/end', { turn: nativeTurn, reason: { kind: 'aborted' } });
+  stopping.resolve({});
+  await done;
+  await until(() => session.getStatus() === 'idle');
+  expect(jobs[0].status).toBe('killed');
+  expect(peer.calls.filter(c => c.method === 'session/prompt')).toHaveLength(1);
+  expect(events.at(-1)?.type).toBe('cancelled');
+});
+
+it('also takes over an automatic turn that starts while the new request is preparing its model', async () => {
+  create(); await completeRequest();
+  const selection = deferred<unknown>();
+  const ordinary = peer.onCall;
+  peer.onCall = (method, args) => method === 'session/selectModel' ? selection.promise : ordinary(method, args);
+  const input = request('new instructions');
+  const run = session.execute({ ...input, configuration: { ...input.configuration, model: 'deepseek:native/model', reasoning: 'high' } });
+  const events: ProviderExecutionEvent[] = [];
+  const done = collect(run.events, events);
+  await until(() => peer.calls.some(c => c.method === 'session/selectModel'));
+  begin();
+  event('assistant/message', { turn: nativeTurn, step: 0, message: { content: [{ type: 'text', text: 'late automatic work' }] } });
+  await until(() => sessionEvents.some(e => e.type === 'background_turn_started'));
+  selection.resolve({ selected: { provider: 'native', model: 'model', reasoningEffort: 'high' } });
+  await until(() => peer.calls.some(c => c.method === 'session/prompt' && nativeRequest(c.args).requestId === run.executionId));
+  expect(sessionEvents.filter(e => e.type === 'background_turn_completed')).toHaveLength(1);
+  begin(run.executionId); answer('new instructions accepted'); await done;
+  expect(events.at(-1)?.type).toBe('turn_completed');
 });
 
 it('preserves restored user work and rejects a new send with recoverable Stop guidance', async () => {

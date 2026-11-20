@@ -224,6 +224,19 @@
       "differentConversation": "이 질문은 다른 대화에 속합니다.",
       "sideUnavailable": "이 보조 대화는 더 이상 사용할 수 없습니다."
     },
+    "accountQuota": {
+      "title": "Codex 할당량",
+      "refresh": "Codex 할당량 새로고침",
+      "unavailable": "확인할 수 없음",
+      "fiveHours": "5시간",
+      "weekly": "주간",
+      "monthly": "월간",
+      "minutes": "{duration}분",
+      "exhausted": "{label} 소진 · {time}에 재설정",
+      "remaining": "{label} {percent}% 남음",
+      "usedWithReset": "{percent}% 사용 · {time}에 재설정",
+      "used": "{percent}% 사용"
+    },
     "tools": {
       "calls": "도구 호출",
       "output": "출력",

@@ -224,6 +224,19 @@
       "differentConversation": "この質問は別の会話に属しています。",
       "sideUnavailable": "このサイドチャットは利用できなくなりました。"
     },
+    "accountQuota": {
+      "title": "Codex の使用枠",
+      "refresh": "Codex の使用枠を更新",
+      "unavailable": "取得できません",
+      "fiveHours": "5時間",
+      "weekly": "週次",
+      "monthly": "月次",
+      "minutes": "{duration}分",
+      "exhausted": "{label} の上限に到達 · {time}にリセット",
+      "remaining": "{label} 残り {percent}%",
+      "usedWithReset": "{percent}% 使用済み · {time}にリセット",
+      "used": "{percent}% 使用済み"
+    },
     "tools": {
       "calls": "ツール呼び出し",
       "output": "出力",

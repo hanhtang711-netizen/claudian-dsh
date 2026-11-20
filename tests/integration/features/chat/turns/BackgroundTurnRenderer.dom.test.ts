@@ -120,6 +120,55 @@ it.each([false, true])('replay places the second notification before automatic o
   } finally { renderer.dispose(); }
 });
 
+it('discards a live background response invalidated during rendering without waiting for another event', async () => {
+  const { messagesEl, renderer, state, stream, dispose } = await createBackgroundChat();
+  const responses = new BackgroundResponses({ state, renderer, stream, createMessageId: () => 'stale-background' });
+  const scope = { kind: 'background' as const, sessionInstanceId: 'native', turnId: 'automatic', sequence: 1 };
+  const entered = deferred<void>();
+  const gate = deferred<void>();
+  let current = true;
+  vi.mocked(MarkdownRenderer.render).mockImplementation(async (_app, markdown, el) => {
+    if (markdown === 'Old background text') { entered.resolve(); await gate.promise; }
+    (el as HTMLElement).createEl('p', { text: markdown });
+  });
+  try {
+    responses.reserve('binding', 'automatic');
+    await responses.handle('binding', { type: 'text_delta', text: 'Old background text', scope }, () => current);
+    const pending = responses.handle('binding', { type: 'tool_started', toolCallId: 'old-tool', toolScope: { kind: 'main' }, name: 'Read', input: { file_path: 'old.md' }, scope: { ...scope, sequence: 2 } }, () => current);
+    await entered.promise;
+    current = false;
+    gate.resolve();
+    await pending;
+    expect(state.messages).toEqual([]);
+    expect(stream.responseStates).toHaveLength(1);
+    expect(messagesEl.childElementCount).toBe(0);
+  } finally { gate.resolve(); responses.discard(); await dispose(); }
+});
+
+it('shows automatic tool progress before the background turn completes and updates it without duplicates', async () => {
+  const { messagesEl, state, coordinator, session, backend, dispose } = await createBackgroundChat();
+  try {
+    await coordinator.bindConversation({ conversationId: 'conversation', providerId: 'claude' });
+    await coordinator.prepare();
+    const native = backend.latest;
+    native.emitBackgroundEvent({ type: 'background_turn_started' });
+    native.emitBackgroundEvent({ type: 'tool_started', toolCallId: 'sampling', toolScope: { kind: 'main' }, name: 'Bash', input: { command: 'python sample.py', description: 'Sampling store locations' } });
+    await session.awaitBackgroundWork();
+    expect(within(messagesEl).getByRole('button', { name: /Bash.*sample\.py/ }).closest('[hidden]')).toBeNull();
+    expect(state.messages.flatMap(message => message.toolCalls ?? [])).toMatchObject([{ id: 'sampling', status: 'running' }]);
+    native.emitBackgroundEvent({ type: 'tool_completed', toolCallId: 'sampling', toolScope: { kind: 'main' }, content: 'Sampling complete' });
+    native.emitBackgroundEvent({ type: 'text_delta', text: 'Results ready.' });
+    await session.awaitBackgroundWork();
+    expect(state.messages.some(message => message.content === 'Results ready.')).toBe(true);
+    native.emitBackgroundEvent({ type: 'background_turn_completed', reason: 'completed', nativeAssistantId: 'sampling-checkpoint' });
+    await session.awaitBackgroundWork();
+    expect(state.messages.flatMap(message => message.toolCalls ?? [])).toMatchObject([{ id: 'sampling', status: 'completed', result: 'Sampling complete' }]);
+    expect(state.messages.filter(message => message.content === 'Results ready.')).toHaveLength(1);
+    expect(state.messages.filter(message => message.assistantMessageId === 'sampling-checkpoint')).toHaveLength(1);
+    expect((await axe(messagesEl)).violations).toEqual([]);
+  } finally { await dispose(); }
+});
+
 it.each([
   [false, false], [true, false], [false, true], [true, true],
 ])('keeps background tools and notification order (compaction: %s, steering: %s)', async (compaction, steering) => {

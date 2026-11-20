@@ -112,7 +112,10 @@ export class StreamController {
   /** Share provider/subagent ownership, but isolate a background response's render buffers. */
   createBackgroundStream(state: ChatState): StreamController {
     const deps = this.deps;
-    const stream = new StreamController({ ...deps, state, get renderer() { return deps.renderer; } });
+    const backgroundDeps = { ...deps, state };
+    // Keep the renderer live across detach/reattach; downlevel object-spread helpers copy getter values.
+    Object.defineProperty(backgroundDeps, 'renderer', { get: () => deps.renderer });
+    const stream = new StreamController(backgroundDeps);
     this.backgroundStreams.add(stream);
     stream.onDispose = () => this.backgroundStreams.delete(stream);
     stream.tabActive = this.tabActive;

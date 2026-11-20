@@ -224,6 +224,19 @@
       "differentConversation": "Esta pergunta pertence a outra conversa.",
       "sideUnavailable": "Esta conversa lateral não está mais disponível."
     },
+    "accountQuota": {
+      "title": "Cota do Codex",
+      "refresh": "Atualizar cota do Codex",
+      "unavailable": "Indisponível",
+      "fiveHours": "5 horas",
+      "weekly": "Semanal",
+      "monthly": "Mensal",
+      "minutes": "{duration} min",
+      "exhausted": "{label} esgotada · redefinição às {time}",
+      "remaining": "{label}: {percent}% restante",
+      "usedWithReset": "{percent}% usado · redefinição às {time}",
+      "used": "{percent}% usado"
+    },
     "tools": {
       "calls": "Chamadas de ferramentas",
       "output": "Saída",

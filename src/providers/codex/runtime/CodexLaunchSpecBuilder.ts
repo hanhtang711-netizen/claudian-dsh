@@ -20,7 +20,10 @@ export interface BuildCodexLaunchSpecOptions {
   resolveDefaultWSLDistro?: () => string | undefined;
 }
 
-const CODEX_APP_SERVER_ARGS = Object.freeze(['app-server', '--listen', 'stdio://']);
+const CODEX_APP_SERVER_ARGS = Object.freeze([
+  'app-server', '--listen', 'stdio://',
+  '-c', 'tools.update_plan.enabled=true',
+]);
 
 export function buildCodexLaunchSpec(
   options: BuildCodexLaunchSpecOptions,

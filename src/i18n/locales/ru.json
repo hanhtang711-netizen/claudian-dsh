@@ -224,6 +224,19 @@
       "differentConversation": "Этот вопрос относится к другому разговору.",
       "sideUnavailable": "Этот дополнительный чат больше недоступен."
     },
+    "accountQuota": {
+      "title": "Квота Codex",
+      "refresh": "Обновить квоту Codex",
+      "unavailable": "Недоступно",
+      "fiveHours": "5 часов",
+      "weekly": "За неделю",
+      "monthly": "За месяц",
+      "minutes": "{duration} мин",
+      "exhausted": "{label}: исчерпана · сброс в {time}",
+      "remaining": "{label}: осталось {percent}%",
+      "usedWithReset": "Использовано {percent}% · сброс в {time}",
+      "used": "Использовано {percent}%"
+    },
     "tools": {
       "calls": "Вызовы инструментов",
       "output": "Вывод",

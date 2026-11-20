@@ -3,6 +3,8 @@ import { ItemView, Notice, Scope, setIcon } from 'obsidian';
 
 import { StartupProfiler } from '@/core/performance/StartupProfiler';
 import { getHiddenCommandSet } from '@/core/providers/commands/hiddenCommands';
+import { ProviderRegistry } from '@/core/providers/ProviderRegistry';
+import { ProviderWorkspaceRegistry } from '@/core/providers/ProviderWorkspaceRegistry';
 import { DEFAULT_CHAT_PROVIDER_ID, type ProviderId } from '@/core/providers/types';
 import { VIEW_TYPE_CLAUDIAN } from '@/core/types';
 import type { ChatFeatureHost, TabId } from '@/features/chat/ChatFeatureHost';
@@ -25,6 +27,7 @@ import {
   scheduleAnimationFrame,
   type ScheduledAnimationFrame,
 } from '@/features/chat/utils/animationFrame';
+import { AccountQuotaDashboard } from '@/features/chat/view/AccountQuotaDashboard';
 import { ChatPresentationPlacement } from '@/features/chat/view/ChatPresentationPlacement';
 import { DualPaneLayout, type DualPaneLayoutElements } from '@/features/chat/view/DualPaneLayout';
 import type { ZenModeSlots, ZenModeSource, ZenPresentationPort } from '@/features/chat/zen/types';
@@ -38,6 +41,8 @@ type LoadableView = {
 
 export class ClaudianView extends ItemView implements ZenModeSource {
   private plugin: ChatFeatureHost;
+  private quotaHost: HTMLElement | null = null;
+  private quotaDashboard: AccountQuotaDashboard | null = null;
 
   // Tab management
   private tabManager: TabManager | null = null;
@@ -187,6 +192,7 @@ export class ClaudianView extends ItemView implements ZenModeSource {
 
   /** Refreshes model-dependent UI across all tabs (used after settings/env changes). */
   refreshModelSelector(changedProviderId?: ProviderId): void {
+    if (!changedProviderId || changedProviderId === 'codex') void this.updateQuotaDashboard();
     this.tabManager?.reconcileProviderAvailability();
     for (const tab of this.tabManager?.getAllTabs() ?? []) {
       const providerId = getSessionProviderId(tab, this.plugin);
@@ -361,10 +367,14 @@ export class ClaudianView extends ItemView implements ZenModeSource {
     this.wireEventHandlers();
     this.startZenModeSource();
     await this.tabWorkspace.completeOpen(opening);
+    if (this.tabWorkspace.isCurrent(lifecycleRevision)) void this.updateQuotaDashboard();
   }
 
   async onClose() {
     const lifecycleRevision = this.tabWorkspace.beginClose();
+    this.quotaDashboard?.dispose();
+    this.quotaDashboard = null;
+    this.quotaHost = null;
     // Zen presentation returns synchronously before asynchronous shutdown proceeds.
     this.stopZenModeSource();
     const tabManager = this.tabManager;
@@ -414,10 +424,30 @@ export class ClaudianView extends ItemView implements ZenModeSource {
   // UI Building
   // ============================================
 
+  private async updateQuotaDashboard(): Promise<void> {
+    const host = this.quotaHost;
+    if (!host) return;
+    try {
+      if (!ProviderRegistry.isEnabled('codex', this.plugin.settings)) {
+        this.quotaDashboard?.dispose();
+        this.quotaDashboard = null;
+        return;
+      }
+      if (this.quotaDashboard) return;
+      await ProviderWorkspaceRegistry.ensureInitialized(this.plugin.providerHost, 'codex', 'account-quota');
+      if (this.quotaHost !== host || this.quotaDashboard || !ProviderRegistry.isEnabled('codex', this.plugin.settings)) return;
+      const service = ProviderWorkspaceRegistry.getIfInitialized('codex')?.rateLimitService;
+      if (service) this.quotaDashboard = new AccountQuotaDashboard(host, service);
+    } catch {
+      // Failure to render optional quota must never prevent conversation restoration.
+    }
+  }
+
   private buildViewLayout(containerEl: HTMLElement): DualPaneLayoutElements {
     const chatPanelEl = containerEl.createDiv({ cls: 'claudian-chat-panel' });
     this.tabContentEl = chatPanelEl.createDiv({ cls: 'claudian-tab-content-container' });
-    this.presentation.mount(chatPanelEl);
+    this.quotaHost = chatPanelEl.createDiv();
+    this.presentation.mount(chatPanelEl, this.quotaHost);
 
     const resizerEl = containerEl.createDiv({ cls: 'claudian-session-resizer' });
     const sidebarEl = containerEl.createDiv({ cls: 'claudian-session-sidebar' });

@@ -159,113 +159,162 @@ function markInterruptedTurn(
   return markStoppedTurn(host.renderer, reply, host.renderer?.getMessageContentEl(reply.id) ?? null, messages, turn);
 }
 
-/** Render a settled native background turn; the caller owns storage and execution lifetime. */
+/** One automatic turn's live render buffers, isolated from requested and other background turns. */
+export class BackgroundTurnRenderer {
+  private readonly state: ChatState;
+  private readonly stream: StreamController;
+  private readonly segments: ChatMessage[] = [];
+  private readonly hiddenToolIds = new Set<string>();
+  private active?: { span: BackgroundTurnRenderSpan; message: ChatMessage; visible: boolean; start: number };
+  private checkpointMessage?: ChatMessage;
+  private finalSpanStart = 0;
+  private finalSpanAnchor?: ChatMessage;
+  private isCurrent: () => boolean = () => true;
+  private disposed = false;
+
+  constructor(private readonly host: BackgroundTurnRenderHost) {
+    this.state = new ChatState({
+      onUsageChanged: usage => {
+        if (!this.disposed && this.isCurrent() && !host.state.isStreaming) {
+          if (usage) host.state.reportUsage(usage);
+          else host.state.usage = null;
+        }
+      },
+    });
+    this.state.currentConversationId = host.state.currentConversationId;
+    this.stream = host.stream.createBackgroundStream(this.state);
+  }
+
+  async append(span: BackgroundTurnRenderSpan, event: ProviderBackgroundOutputEvent, isCurrent: () => boolean): Promise<void> {
+    this.isCurrent = isCurrent;
+    if (this.disposed || !isCurrent()) { this.discard(); return; }
+    const chunk = providerOutputEventToStreamChunk(event);
+    if (!chunk) return;
+    await this.start(span, isCurrent);
+    if (this.disposed || !isCurrent()) { this.discard(); return; }
+    const followArrival = this.host.renderer?.follow.holdArrival();
+    try {
+      const active = this.active!;
+      if (chunk.type === 'tool_use' && chunk.name === TOOL_AGENT_OUTPUT) this.hiddenToolIds.add(chunk.id);
+      const visible = isVisibleAutoTurnChunk(chunk, this.hiddenToolIds);
+      active.visible ||= visible;
+      this.state.currentContentEl = active.visible ? this.host.renderer?.getMessageContentEl(active.message.id) ?? null : null;
+      if (this.state.currentContentEl?.parentElement) this.state.currentContentEl.parentElement.hidden = false;
+      if (visible) {
+        const continuation = await continueResponseAfterNotification({
+          state: this.host.state, streamState: this.state, renderer: this.host.renderer, stream: this.stream,
+          createMessageId: () => this.host.createMessageId(), isCurrent,
+        }, active.message, chunk, event.scope);
+        if (this.disposed || !isCurrent()) { this.discard(); return; }
+        if (continuation !== active.message) {
+          active.message = continuation;
+          this.segments.push(continuation);
+        }
+      }
+      this.state.messages = this.host.state.messages;
+      await this.stream.handleStreamChunk(chunk, active.message);
+      if (this.disposed || !isCurrent()) { this.discard(); return; }
+      // Tool headers must be visible while a long-running call waits, not only after its result.
+      if (chunk.type === 'tool_use') await this.stream.handleStreamChunk({ type: 'done' }, active.message);
+      if (this.disposed || !isCurrent()) this.discard();
+    } finally {
+      followArrival?.();
+    }
+  }
+
+  /** Even an empty final span owns its checkpoint; do not put it on an earlier automatic prefix. */
+  async start(span: BackgroundTurnRenderSpan, isCurrent: () => boolean): Promise<void> {
+    this.isCurrent = isCurrent;
+    if (this.disposed || !isCurrent() || this.active?.span === span) return;
+    await this.closeCurrent(isCurrent);
+    if (this.disposed || !isCurrent()) return;
+    const target = span.target ??= reserveBackgroundTurn(this.host);
+    const start = this.segments.length;
+    const index = this.host.state.messages.indexOf(target.message);
+    this.finalSpanStart = start;
+    this.finalSpanAnchor = index > 0 ? this.host.state.messages[index - 1] : undefined;
+    this.segments.push(target.message);
+    this.active = { span, message: target.message, visible: false, start };
+    this.state.response.messageId = target.message.id;
+    this.state.currentContentEl = null;
+  }
+
+  async finish(assistantMessageId: string | undefined, isCurrent: () => boolean, interruptedAt?: ProviderBackgroundEventScope): Promise<boolean> {
+    this.isCurrent = isCurrent;
+    try {
+      await this.closeCurrent(isCurrent);
+      if (this.disposed || !isCurrent()) return false;
+      if (interruptedAt) {
+        // A stopped span ends at its output, including any notification delimited segments.
+        for (const segment of this.segments.slice(this.finalSpanStart)) {
+          if (!hasResponseOutput(segment)) discardBackgroundTurn(this.host, { message: segment });
+        }
+        this.checkpointMessage = this.segments.slice(this.finalSpanStart).reverse()
+          .find(segment => this.host.state.messages.includes(segment));
+      }
+      const visible = this.segments.filter(segment => this.host.state.messages.includes(segment));
+      if (this.checkpointMessage && assistantMessageId) this.checkpointMessage.assistantMessageId = assistantMessageId;
+      const stopped = interruptedAt ? this.segments.slice(this.finalSpanStart).filter(segment => visible.includes(segment)) : [];
+      const owner = interruptedAt ? markInterruptedTurn(this.host, stopped, this.finalSpanAnchor, interruptedAt) : undefined;
+      for (const segment of visible) {
+        if (stopped.includes(segment)) continue;
+        const previous = getAutomaticNotificationPredecessor(segment, this.host.state.messages);
+        this.host.renderer?.finalizeResponse(segment, previous ? [previous, segment] : [segment]);
+      }
+      if (owner) this.host.renderer?.finalizeResponse(owner, this.host.state.messages);
+      return visible.length > 0 || interruptedAt !== undefined;
+    } finally {
+      if (!isCurrent()) this.discard();
+      else this.dispose();
+    }
+  }
+
+  discard(): void {
+    this.dispose();
+    for (const message of this.segments) discardBackgroundTurn(this.host, { message });
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.stream.dispose();
+  }
+
+  private async closeCurrent(isCurrent: () => boolean): Promise<void> {
+    const active = this.active;
+    if (!active || this.disposed || !isCurrent()) return;
+    const message = active.message;
+    await this.stream.handleStreamChunk({ type: 'done' }, message);
+    await this.stream.finalizeCurrentThinkingBlock(message);
+    if (this.disposed || !isCurrent()) return;
+    await this.stream.finalizeCurrentTextBlock(message);
+    if (this.disposed || !isCurrent()) return;
+    this.stream.thinkingIndicator.hide();
+    message.completedAt = Date.now();
+    if (!active.visible || !hasResponseOutput(message)) discardBackgroundTurn(this.host, { message });
+    this.checkpointMessage = this.segments.slice(active.start).reverse().find(segment => this.host.state.messages.includes(segment));
+    this.active = undefined;
+  }
+}
+
+/** Replay a settled turn through the same renderer used for live automatic progress. */
 export async function renderAutoTriggeredTurn(
   host: BackgroundTurnRenderHost,
   result: BackgroundTurnRenderResult,
   isCurrent: () => boolean,
 ): Promise<boolean> {
-  if (!isCurrent()) {
-    return false;
-  }
-
-  const { metadata } = result;
-  const spans = result.spans.map(span => ({ ...span, chunks: span.events.flatMap(event => {
-    const chunk = providerOutputEventToStreamChunk(event);
-    return chunk ? [{ chunk, scope: event.scope }] : [];
-  }) }));
-  const hiddenToolIds = new Set(spans.flatMap(span => span.chunks).flatMap(({ chunk }) =>
-    chunk.type === 'tool_use' && chunk.name === TOOL_AGENT_OUTPUT ? [chunk.id] : []
-  ));
-  const state = new ChatState({
-    onUsageChanged: usage => {
-      if (isCurrent() && !host.state.isStreaming) {
-        if (usage) host.state.reportUsage(usage);
-        else host.state.usage = null;
-      }
-    },
-  });
-  state.currentConversationId = host.state.currentConversationId;
-  // The settled turn renders as one arrival, measured on the presentation it started in.
-  const followArrival = host.renderer?.follow.holdArrival();
-  const stream = host.stream.createBackgroundStream(state);
-  const segments: ChatMessage[] = [];
-  let checkpointMessage: ChatMessage | undefined;
-  // Each span follows one input boundary; a stop belongs to the last one.
-  let finalSpanStart = 0;
-  let finalSpanAnchor: ChatMessage | undefined;
-
+  if (!isCurrent()) return false;
+  const renderer = new BackgroundTurnRenderer(host);
   try {
-    for (const span of spans) {
-      const start = segments.length;
-      finalSpanStart = start;
-      const hasVisibleContent = span.chunks.some(({ chunk }) => isVisibleAutoTurnChunk(chunk, hiddenToolIds));
-      const target = span.target ?? (hasVisibleContent ? reserveBackgroundTurn(host) : undefined);
-      const reserved = target ? host.state.messages.indexOf(target.message) : -1;
-      finalSpanAnchor = reserved > 0 ? host.state.messages[reserved - 1] : reserved < 0 ? host.state.messages.at(-1) : undefined;
-      let assistantMessage: ChatMessage = target?.message ?? {
-        id: host.createMessageId(), role: 'assistant', content: '', timestamp: Date.now(),
-      };
-      segments.push(assistantMessage);
-      state.response.messageId = assistantMessage.id;
-      if (target && !hasVisibleContent) discardBackgroundTurn(host, target);
-      state.currentContentEl = hasVisibleContent && target ? host.renderer?.getMessageContentEl(target.message.id) ?? null : null;
-      if (state.currentContentEl?.parentElement) state.currentContentEl.parentElement.hidden = false;
-      for (const { scope, chunk } of span.chunks) {
-        if (!isCurrent()) return false;
-        if (hasVisibleContent) {
-          const continuation = await continueResponseAfterNotification({
-            state: host.state, streamState: state, renderer: host.renderer, stream,
-            createMessageId: () => host.createMessageId(), isCurrent,
-          }, assistantMessage, chunk, scope);
-          if (!isCurrent()) return false;
-          if (continuation !== assistantMessage) {
-            assistantMessage = continuation;
-            segments.push(continuation);
-          }
-        }
-        state.messages = host.state.messages;
-        await stream.handleStreamChunk(chunk, assistantMessage);
+    for (const span of result.spans) {
+      await renderer.start(span, isCurrent);
+      for (const event of span.events) {
+        await renderer.append(span, event, isCurrent);
         if (!isCurrent()) return false;
       }
-
-      if (!isCurrent()) return false;
-      await stream.handleStreamChunk({ type: 'done' }, assistantMessage);
-      await stream.finalizeCurrentThinkingBlock(assistantMessage);
-      if (!isCurrent()) return false;
-      await stream.finalizeCurrentTextBlock(assistantMessage);
-      if (!isCurrent()) return false;
-      stream.thinkingIndicator.hide();
-      assistantMessage.completedAt = Date.now();
-      if (!hasResponseOutput(assistantMessage) && host.state.messages.includes(assistantMessage)) {
-        host.state.messages = host.state.messages.filter(message => message !== assistantMessage);
-        host.renderer?.removeMessage(assistantMessage.id);
-      }
-      checkpointMessage = segments.slice(start).reverse().find(segment => host.state.messages.includes(segment));
     }
-
-    if (result.interruptedAt) {
-      // A stopped span ends at its output: output-free segments on either side of its notifications show nothing.
-      const empty = segments.slice(finalSpanStart).filter(segment => !hasResponseOutput(segment));
-      host.state.messages = host.state.messages.filter(message => !empty.includes(message));
-      for (const segment of empty) host.renderer?.removeMessage(segment.id);
-      checkpointMessage = segments.slice(finalSpanStart).reverse().find(segment => host.state.messages.includes(segment));
-    }
-    const visible = segments.filter(segment => host.state.messages.includes(segment));
-    if (checkpointMessage && metadata.assistantMessageId) checkpointMessage.assistantMessageId = metadata.assistantMessageId;
-    const stopped = result.interruptedAt ? segments.slice(finalSpanStart).filter(segment => visible.includes(segment)) : [];
-    const owner = result.interruptedAt ? markInterruptedTurn(host, stopped, finalSpanAnchor, result.interruptedAt) : undefined;
-    for (const segment of visible) {
-      if (stopped.includes(segment)) continue;
-      const previous = getAutomaticNotificationPredecessor(segment, host.state.messages);
-      // Include only notification context, never another response's live work.
-      host.renderer?.finalizeResponse(segment, previous ? [previous, segment] : [segment]);
-    }
-    // The stopped span folds once, from its owner; the shared layout bounds it.
-    if (owner) host.renderer?.finalizeResponse(owner, host.state.messages);
-    return visible.length > 0 || result.interruptedAt !== undefined;
+    return await renderer.finish(result.metadata.assistantMessageId, isCurrent, result.interruptedAt);
   } finally {
-    stream.dispose();
-    followArrival?.();
+    if (!isCurrent()) renderer.discard();
+    else renderer.dispose();
   }
 }

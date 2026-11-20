@@ -224,6 +224,19 @@
       "differentConversation": "此问题属于另一段对话。",
       "sideUnavailable": "此侧边对话已不可用。"
     },
+    "accountQuota": {
+      "title": "Codex 额度",
+      "refresh": "刷新 Codex 额度",
+      "unavailable": "暂不可读取",
+      "fiveHours": "5小时",
+      "weekly": "本周",
+      "monthly": "本月",
+      "minutes": "{duration}分钟",
+      "exhausted": "{label} 已满 · {time}重置",
+      "remaining": "{label} 剩 {percent}%",
+      "usedWithReset": "已用 {percent}% · 预计重置：{time}",
+      "used": "已用 {percent}%"
+    },
     "tools": {
       "calls": "工具调用",
       "output": "输出",

@@ -224,6 +224,19 @@
       "differentConversation": "Cette question appartient à une autre conversation.",
       "sideUnavailable": "Cette conversation secondaire n’est plus disponible."
     },
+    "accountQuota": {
+      "title": "Quota Codex",
+      "refresh": "Actualiser le quota Codex",
+      "unavailable": "Indisponible",
+      "fiveHours": "5 heures",
+      "weekly": "Hebdomadaire",
+      "monthly": "Mensuel",
+      "minutes": "{duration} min",
+      "exhausted": "{label} épuisé · réinitialisation à {time}",
+      "remaining": "{label} : {percent} % restants",
+      "usedWithReset": "{percent} % utilisés · réinitialisation à {time}",
+      "used": "{percent} % utilisés"
+    },
     "tools": {
       "calls": "Appels d’outils",
       "output": "Sortie",

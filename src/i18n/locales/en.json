@@ -224,6 +224,19 @@
       "differentConversation": "This question belongs to a different conversation.",
       "sideUnavailable": "This side chat is no longer available."
     },
+    "accountQuota": {
+      "title": "Codex quota",
+      "refresh": "Refresh Codex quota",
+      "unavailable": "Unavailable",
+      "fiveHours": "5 hours",
+      "weekly": "Weekly",
+      "monthly": "Monthly",
+      "minutes": "{duration} min",
+      "exhausted": "{label} exhausted · resets at {time}",
+      "remaining": "{label} {percent}% left",
+      "usedWithReset": "{percent}% used · resets at {time}",
+      "used": "{percent}% used"
+    },
     "tools": {
       "calls": "Tool calls",
       "output": "Output",

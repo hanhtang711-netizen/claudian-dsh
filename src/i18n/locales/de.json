@@ -224,6 +224,19 @@
       "differentConversation": "Diese Frage gehört zu einer anderen Unterhaltung.",
       "sideUnavailable": "Dieser Nebenchat ist nicht mehr verfügbar."
     },
+    "accountQuota": {
+      "title": "Codex-Kontingent",
+      "refresh": "Kontingent aktualisieren",
+      "unavailable": "Nicht verfügbar",
+      "fiveHours": "5 Stunden",
+      "weekly": "Wöchentlich",
+      "monthly": "Monatlich",
+      "minutes": "{duration} Min.",
+      "exhausted": "{label} ausgeschöpft · Rücksetzung um {time}",
+      "remaining": "{label}: {percent} % übrig",
+      "usedWithReset": "{percent} % genutzt · Rücksetzung um {time}",
+      "used": "{percent} % genutzt"
+    },
     "tools": {
       "calls": "Werkzeugaufrufe",
       "output": "Ausgabe",

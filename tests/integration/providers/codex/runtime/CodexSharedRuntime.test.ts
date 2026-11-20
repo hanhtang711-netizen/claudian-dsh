@@ -519,7 +519,7 @@ describe('Codex shared runtime', () => {
         const process = await waitForRequest('turn/start', index);
         const args = vi.mocked(spawn).mock.calls.at(-1)![1];
         expect(args).toEqual([
-          'app-server', '--listen', 'stdio://',
+          'app-server', '--listen', 'stdio://', '-c', 'tools.update_plan.enabled=true',
           ...(responseVerbosity === 'default' ? [] : ['-c', `model_verbosity="${responseVerbosity}"`]),
         ]);
         expect(process.requests.filter(r => r.method === 'thread/resume').map(r => r.params.threadId))

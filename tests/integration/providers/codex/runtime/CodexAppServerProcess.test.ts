@@ -105,7 +105,7 @@ describe('CodexAppServerProcess', () => {
       new CodexAppServerProcess(spec).start();
       expect(mockSpawn).toHaveBeenCalledWith(expect.stringMatching(/(?:^|\\)wsl\.exe$/u), spec.args,
         expect.objectContaining({ windowsVerbatimArguments: true, env: expect.objectContaining({ OPENAI_API_KEY: 'secret' }) }));
-      expect(readWSLExec(spec).args.slice(3)).toEqual(['/opt/my cli/codex', 'app-server', '--listen', 'stdio://', '-c', 'model_verbosity="high"']);
+      expect(readWSLExec(spec).args.slice(3)).toEqual(['/opt/my cli/codex', 'app-server', '--listen', 'stdio://', '-c', 'tools.update_plan.enabled=true', '-c', 'model_verbosity="high"']);
 
     });
 

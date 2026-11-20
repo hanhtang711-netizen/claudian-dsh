@@ -21,6 +21,7 @@ import {
 } from '../runtime/CodexModelCatalogCoordinator';
 import { CodexModelDiscoveryService } from '../runtime/CodexModelDiscoveryService';
 import { createCodexModels } from '../runtime/CodexModels';
+import { CodexRateLimitService } from '../runtime/CodexRateLimitService';
 import { CodexSkillListingService } from '../skills/CodexSkillListingService';
 import { createCodexSettingsTabRenderer } from '../ui/CodexSettingsTab';
 
@@ -61,6 +62,7 @@ export async function createCodexWorkspaceServices(
 ): Promise<CodexWorkspaceServices> {
   const runtimeHost = plugin.getRuntimeHost('codex');
   const runtime = new CodexAppServerRuntime(runtimeHost, message => { new Notice(message); });
+  const rateLimitService = new CodexRateLimitService(runtime, () => decodeCodexConfig(runtimeHost.config).enabled);
   const skillListProvider = new CodexSkillListingService(runtime);
   const modelCatalogCoordinator = new CodexModelCatalogCoordinator(
     runtimeHost,
@@ -75,6 +77,7 @@ export async function createCodexWorkspaceServices(
       // Running sessions survive runtime-input changes and continue on the replacement server.
       preserveSessions: () => decodeCodexConfig(runtimeHost.config).enabled,
       beforeTransition: async () => {
+        rateLimitService.beginEnvironmentTransition();
         modelCatalog.beginTransition();
         modelCatalogCoordinator.beginEnvironmentTransition();
         skillListProvider.beginEnvironmentTransition();
@@ -94,6 +97,7 @@ export async function createCodexWorkspaceServices(
           modelCatalogCoordinator.endEnvironmentTransition();
           skillListProvider.endEnvironmentTransition();
           sessionArchive.endEnvironmentTransition();
+          rateLimitService.endEnvironmentTransition();
         }
       },
     });
@@ -102,6 +106,7 @@ export async function createCodexWorkspaceServices(
   const cliResolver = new CodexCLIResolver();
   return {
     commandCatalog,
+    rateLimitService,
     runtime,
     startRuntime: () => runtime.start(),
     onAgentSkillsChanged: () => commandCatalog.refresh(),
@@ -113,6 +118,7 @@ export async function createCodexWorkspaceServices(
     dispose() {
       if (disposePromise) return disposePromise;
       unregisterTransitionHook();
+      rateLimitService.dispose();
       disposePromise = Promise.all([
         modelCatalog.dispose(),
         modelCatalogCoordinator.dispose(),

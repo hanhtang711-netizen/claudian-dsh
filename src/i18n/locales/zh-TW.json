@@ -224,6 +224,19 @@
       "differentConversation": "此問題屬於另一段對話。",
       "sideUnavailable": "此側邊對話已無法使用。"
     },
+    "accountQuota": {
+      "title": "Codex 額度",
+      "refresh": "重新整理 Codex 額度",
+      "unavailable": "暫時無法讀取",
+      "fiveHours": "5小時",
+      "weekly": "本週",
+      "monthly": "本月",
+      "minutes": "{duration}分鐘",
+      "exhausted": "{label} 已用盡 · {time}重設",
+      "remaining": "{label} 剩 {percent}%",
+      "usedWithReset": "已用 {percent}% · 預計重設：{time}",
+      "used": "已用 {percent}%"
+    },
     "tools": {
       "calls": "工具呼叫",
       "output": "輸出",
