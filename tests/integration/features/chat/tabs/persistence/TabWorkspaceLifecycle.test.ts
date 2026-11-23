@@ -38,6 +38,10 @@ async function createHarness(options: {
 const viewState = (state: AppTabManagerState) => ({ tabWorkspace: { version: 1, ...state } });
 
 describe('TabWorkspaceLifecycle', () => {
+  beforeEach(() => {
+    globalThis.window?.localStorage?.clear();
+  });
+
   describe('delivered view state', () => {
     it('keeps a valid delivered plan authoritative until tab identities are admitted', async () => {
       const state = {
@@ -258,6 +262,87 @@ describe('TabWorkspaceLifecycle', () => {
       host.manager = manager;
 
       expect(lifecycle.getState()).toEqual({});
+    });
+  });
+
+  describe('closed-leaf fallback', () => {
+    it('restores the last saved tabs when a new view opens without delivered tabWorkspace state', async () => {
+      const saved: AppTabManagerState = {
+        activeTabId: 'tab-2',
+        openTabs: [
+          { conversationId: 'conversation-1', tabId: 'tab-1' },
+          { conversationId: 'conversation-2', tabId: 'tab-2' },
+        ],
+      };
+      const firstManager = {
+        drainForShutdownSnapshot: vi.fn().mockResolvedValue(undefined),
+        getPersistedState: vi.fn().mockReturnValue(saved),
+        restoreState: vi.fn().mockResolvedValue(undefined),
+        sealShutdownSnapshot: vi.fn(),
+      };
+      const first = await createHarness({ manager: firstManager });
+      first.lifecycle.beginClose();
+      await first.lifecycle.snapshotForShutdown(firstManager as never, null);
+
+      const restoreState = vi.fn().mockResolvedValue(undefined);
+      const second = await createHarness({
+        manager: { restoreState, getPersistedState: () => saved },
+      });
+      await second.lifecycle.setState({});
+
+      expect(second.plugin.ensureConversationMetadataLoaded).toHaveBeenCalledWith(['conversation-1', 'conversation-2']);
+      expect(restoreState).toHaveBeenCalledWith(saved);
+    });
+
+    it('does not restore fallback tabs when restoreTabsOnStartup is off', async () => {
+      const saved: AppTabManagerState = {
+        activeTabId: 'tab-1',
+        openTabs: [{ conversationId: 'conversation-1', tabId: 'tab-1' }],
+      };
+      const firstManager = {
+        drainForShutdownSnapshot: vi.fn().mockResolvedValue(undefined),
+        getPersistedState: vi.fn().mockReturnValue(saved),
+        restoreState: vi.fn().mockResolvedValue(undefined),
+        sealShutdownSnapshot: vi.fn(),
+      };
+      const first = await createHarness({ manager: firstManager });
+      first.lifecycle.beginClose();
+      await first.lifecycle.snapshotForShutdown(firstManager as never, null);
+
+      const restoreState = vi.fn().mockResolvedValue(undefined);
+      const second = await createHarness({
+        plugin: { settings: { restoreTabsOnStartup: false } },
+        manager: { restoreState, getPersistedState: () => ({ activeTabId: null, openTabs: [] }) },
+      });
+      await second.lifecycle.setState({});
+
+      expect(second.plugin.ensureConversationMetadataLoaded).not.toHaveBeenCalled();
+      expect(restoreState).toHaveBeenCalledWith({ activeTabId: null, openTabs: [] });
+    });
+
+    it('does not duplicate fallback tabs when another Claudian leaf is already open', async () => {
+      const saved: AppTabManagerState = {
+        activeTabId: 'tab-1',
+        openTabs: [{ conversationId: 'conversation-1', tabId: 'tab-1' }],
+      };
+      const firstManager = {
+        drainForShutdownSnapshot: vi.fn().mockResolvedValue(undefined),
+        getPersistedState: vi.fn().mockReturnValue(saved),
+        restoreState: vi.fn().mockResolvedValue(undefined),
+        sealShutdownSnapshot: vi.fn(),
+      };
+      const first = await createHarness({ manager: firstManager });
+      first.lifecycle.beginClose();
+      await first.lifecycle.snapshotForShutdown(firstManager as never, null);
+
+      const restoreState = vi.fn().mockResolvedValue(undefined);
+      const second = await createHarness({
+        manager: { restoreState, getPersistedState: () => ({ activeTabId: null, openTabs: [] }) },
+      });
+      second.workspace.getLeavesOfType = vi.fn().mockReturnValue([{}, {}]);
+      await second.lifecycle.setState({});
+
+      expect(restoreState).toHaveBeenCalledWith({ activeTabId: null, openTabs: [] });
     });
   });
 });

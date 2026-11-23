@@ -5,6 +5,7 @@ import {
   TAB_WORKSPACE_VIEW_STATE_VERSION,
   type TabWorkspaceViewState,
 } from '@/core/bootstrap/tabManagerState';
+import { VIEW_TYPE_CLAUDIAN } from '@/core/types';
 import type { ChatFeatureHost } from '@/features/chat/ChatFeatureHost';
 import { TabStatePersistenceCoordinator } from '@/features/chat/tabs/persistence/TabStatePersistenceCoordinator';
 import type { TabBar } from '@/features/chat/tabs/TabBar';
@@ -161,6 +162,7 @@ export class TabWorkspaceLifecycle {
     if (!persistence || this.pendingState) return;
     const state = this.capture(tabManager);
     if (!state) return;
+    this.saveFallbackState(state);
     persistence.update(state);
   }
 
@@ -216,6 +218,7 @@ export class TabWorkspaceLifecycle {
     let finalState: AppTabManagerState | null = null;
     try {
       finalState = this.pendingState ?? this.capture(tabManager, tabBar);
+      if (finalState) this.saveFallbackState(finalState);
     } finally {
       this.finalizedState = finalState;
       tabManager?.sealShutdownSnapshot();
@@ -275,9 +278,12 @@ export class TabWorkspaceLifecycle {
       && deliveryRevision === this.deliveryRevision
     );
     // Decoding guarantees a restorable plan; startup may still decline restoration.
-    const persistedState = reopeningState ?? this.pendingState;
+    const restoreTabsOnStartup = this.host.getPlugin().settings.restoreTabsOnStartup;
+    const persistedState = reopeningState
+      ?? this.pendingState
+      ?? (restoreTabsOnStartup ? this.loadFallbackState() : null);
     const restorePlan: AppTabManagerState = persistedState
-      && (reopeningState !== undefined || this.host.getPlugin().settings.restoreTabsOnStartup)
+      && (reopeningState !== undefined || restoreTabsOnStartup)
       ? persistedState
       : { openTabs: [], activeTabId: null };
     this.pendingState = restorePlan;
@@ -335,5 +341,41 @@ export class TabWorkspaceLifecycle {
       ...state,
       ...(expandedTitleTabIds.length > 0 ? { expandedTitleTabIds } : {}),
     };
+  }
+
+  private getFallbackStorageKey(): string {
+    const app = this.host.getPlugin().app as { appId?: string; vault?: { getName?: () => string } };
+    const scope = app.appId || app.vault?.getName?.() || 'default';
+    return `claudian.lastTabWorkspace:${scope}`;
+  }
+
+  private saveFallbackState(state: AppTabManagerState): void {
+    if (state.openTabs.length === 0) return;
+    try {
+      if (typeof window === 'undefined' || !window.localStorage) return;
+      const payload: TabWorkspaceViewState = {
+        version: TAB_WORKSPACE_VIEW_STATE_VERSION,
+        ...state,
+      };
+      window.localStorage.setItem(this.getFallbackStorageKey(), JSON.stringify(payload));
+    } catch {
+      // Best-effort fallback persistence; never block tab operations or shutdown.
+    }
+  }
+
+  private loadFallbackState(): AppTabManagerState | null {
+    try {
+      const workspace = this.host.getPlugin().app.workspace;
+      if (typeof workspace.getLeavesOfType === 'function') {
+        const leaves = workspace.getLeavesOfType(VIEW_TYPE_CLAUDIAN);
+        if (leaves.length > 1) return null;
+      }
+      if (typeof window === 'undefined' || !window.localStorage) return null;
+      const raw = window.localStorage.getItem(this.getFallbackStorageKey());
+      if (!raw) return null;
+      return decodeTabWorkspaceViewState(JSON.parse(raw));
+    } catch {
+      return null;
+    }
   }
 }
