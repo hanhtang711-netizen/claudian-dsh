@@ -613,6 +613,82 @@ describe('AntigravityExecutionSession', () => {
     ]);
   });
 
+  it('normalizes update_steps calls into TodoWrite snapshots across statuses and empty clears', async () => {
+    const session = await createSession();
+    const run = session.execute(request('plan'));
+    const peer = await firstPeer();
+    await peer.waitForPrompts(1);
+    peer.emit({
+      args: {
+        steps: [
+          { status: 'done', title: 'Inspect repo' },
+          { status: 'skipped', title: 'Skip cache' },
+          { status: 'in_progress', title: 'Apply patch' },
+          { status: 'failed', title: 'Check lint' },
+          { status: 'pending', title: 'Deploy plugin' },
+        ],
+      },
+      kind: 'other',
+      name: 'update_steps',
+      rawInput: {
+        steps: [
+          { status: 'done', title: 'Inspect repo' },
+          { status: 'skipped', title: 'Skip cache' },
+          { status: 'in_progress', title: 'Apply patch' },
+          { status: 'failed', title: 'Check lint' },
+          { status: 'pending', title: 'Deploy plugin' },
+        ],
+      },
+      sessionUpdate: 'tool_call',
+      status: 'pending',
+      title: 'Run update_steps',
+      toolCallId: 'steps-1',
+    }, 'session-new');
+    peer.emit({
+      content: [{ content: { text: 'OK', type: 'text' }, type: 'content' }],
+      sessionUpdate: 'tool_call_update',
+      status: 'completed',
+      toolCallId: 'steps-1',
+    }, 'session-new');
+    peer.emit({
+      kind: 'other',
+      name: 'update_steps',
+      rawInput: { steps: [] },
+      sessionUpdate: 'tool_call',
+      status: 'pending',
+      title: 'Run update_steps',
+      toolCallId: 'steps-2',
+    }, 'session-new');
+    peer.emit({
+      sessionUpdate: 'tool_call_update',
+      status: 'completed',
+      toolCallId: 'steps-2',
+    }, 'session-new');
+    peer.finishPrompt();
+    const events = await collect(run.events);
+
+    expect(events.filter(event => event.type === 'tool_started')).toEqual([
+      expect.objectContaining({
+        input: expect.objectContaining({
+          todos: [
+            { activeForm: 'Inspect repo', content: 'Inspect repo', status: 'completed' },
+            { activeForm: 'Skip cache (skipped)', content: 'Skip cache (skipped)', status: 'completed' },
+            { activeForm: 'Apply patch', content: 'Apply patch', status: 'in_progress' },
+            { activeForm: 'Check lint (failed)', content: 'Check lint (failed)', status: 'pending' },
+            { activeForm: 'Deploy plugin', content: 'Deploy plugin', status: 'pending' },
+          ],
+        }),
+        name: 'TodoWrite',
+        toolCallId: 'steps-1',
+      }),
+      expect.objectContaining({
+        input: { steps: [], todos: [] },
+        name: 'TodoWrite',
+        toolCallId: 'steps-2',
+      }),
+    ]);
+  });
+
   it('applies an advertised model and explicit effort together before prompting', async () => {
     const session = await createSession();
     const run = session.execute(request('hello', { model: 'antigravity/claude-sonnet-5-5', reasoning: 'high' }));

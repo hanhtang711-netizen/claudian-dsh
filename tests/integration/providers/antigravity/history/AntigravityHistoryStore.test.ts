@@ -477,4 +477,37 @@ describe('loadAntigravityHistory', () => {
   it('returns no messages for a session without a transcript', async () => {
     await expect(loadAntigravityHistory(storeRoot, 'session-unknown')).resolves.toEqual([]);
   });
+
+  it('normalizes update_steps calls from transcripts into TodoWrite items', async () => {
+    await installSteps([
+      userStep(0, 'Work on this.'),
+      replyStep(1, {
+        tool_calls: [{
+          args: {
+            steps: [
+              { status: 'done', title: 'Step one' },
+              { status: 'in_progress', title: 'Step two' },
+              { status: 'pending', title: 'Step three' },
+            ],
+          },
+          name: 'update_steps',
+        }],
+      }),
+      { content: 'Created At: 2026-01-01T00:00:02Z\nOK', created_at: '2026-01-01T00:00:02Z', source: 'MODEL', status: 'DONE', step_index: 2, type: 'GENERIC' },
+    ]);
+
+    const messages = await loadAntigravityHistory(storeRoot, SESSION_ID);
+
+    expect(messages[1].toolCalls?.[0]).toMatchObject({
+      input: {
+        todos: [
+          { activeForm: 'Step one', content: 'Step one', status: 'completed' },
+          { activeForm: 'Step two', content: 'Step two', status: 'in_progress' },
+          { activeForm: 'Step three', content: 'Step three', status: 'pending' },
+        ],
+      },
+      name: 'TodoWrite',
+      status: 'completed',
+    });
+  });
 });

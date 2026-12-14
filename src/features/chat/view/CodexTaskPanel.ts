@@ -5,7 +5,9 @@ import type { ChatMessage } from '@/core/types';
 import type { ChatTab } from '@/features/chat/tabs/ChatTab';
 import { t } from '@/i18n/i18n';
 
-/** A read-only projection of the active Codex transcript; the session owns task state. */
+const TASK_PANEL_PROVIDERS = new Set(['codex', 'antigravity']);
+
+/** A read-only projection of the active Codex or Antigravity transcript; the session owns task state. */
 export class CodexTaskPanel {
   private readonly root: HTMLElement;
   private readonly toggle: HTMLButtonElement;
@@ -32,7 +34,7 @@ export class CodexTaskPanel {
   }
 
   bind(tab: ChatTab | null): void {
-    const next = tab?.providerId === 'codex' ? tab : null;
+    const next = tab?.providerId && TASK_PANEL_PROVIDERS.has(tab.providerId) ? tab : null;
     if (this.tab === next) return;
     this.unsubscribe?.();
     this.unsubscribe = null;

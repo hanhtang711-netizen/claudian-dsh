@@ -11,6 +11,7 @@ import {
   TOOL_MANAGE_TASKS,
   TOOL_READ,
   TOOL_READ_MCP_RESOURCE,
+  TOOL_TODO_WRITE,
   TOOL_WEB_SEARCH,
   TOOL_WRITE,
   TOOL_WRITE_STDIN,
@@ -32,6 +33,7 @@ const ANTIGRAVITY_TOOL_NAME_MAP: Readonly<Record<string, string>> = {
   read_resource: TOOL_READ_MCP_RESOURCE,
   run_command: TOOL_BASH,
   search_web: TOOL_WEB_SEARCH,
+  update_steps: TOOL_TODO_WRITE,
   write_file: TOOL_WRITE,
 };
 
@@ -90,6 +92,8 @@ export function normalizeAntigravityToolInput(rawName: string, input: Record<str
       return withAliases(input, { server: input.ServerName, uri: input.Uri ?? input.URI });
     case 'manage_task':
       return input.Action === 'send_input' ? withAliases(input, { chars: input.Input, session_id: input.TaskId }) : input;
+    case 'update_steps':
+      return normalizeStepsInput(input);
     default: {
       if (!isSessionTool(normalizeAntigravityToolName(rawName))) return input;
       // agy adds a model-written summary to every MCP call; it is not a tool argument.
@@ -195,6 +199,55 @@ function normalizeQuestionInput(input: Record<string, unknown>): Record<string, 
       question: typeof question.question === 'string' ? question.question : '',
     })),
   };
+}
+
+function normalizeStepsInput(input: Record<string, unknown>): Record<string, unknown> {
+  const rawSteps = parseStepsArray(input.steps);
+  if (!rawSteps) return input;
+  if (rawSteps.length === 0) return { ...input, todos: [] };
+
+  const todos: Array<{ activeForm: string; content: string; status: 'completed' | 'in_progress' | 'pending' }> = [];
+  for (const step of rawSteps) {
+    if (!isRecord(step) || typeof step.title !== 'string') continue;
+    const title = step.title.trim();
+    if (!title) continue;
+    const mapped = mapStepStatus(step.status, title);
+    if (!mapped) continue;
+    todos.push({ activeForm: mapped.label, content: mapped.label, status: mapped.status });
+  }
+  return todos.length > 0 ? { ...input, todos } : input;
+}
+
+function parseStepsArray(value: unknown): unknown[] | null {
+  if (Array.isArray(value)) return value as unknown[];
+  if (typeof value !== 'string') return null;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) ? (parsed as unknown[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+function mapStepStatus(
+  rawStatus: unknown,
+  title: string,
+): { label: string; status: 'completed' | 'in_progress' | 'pending' } | null {
+  if (typeof rawStatus !== 'string') return null;
+  switch (rawStatus.trim()) {
+    case 'pending':
+      return { label: title, status: 'pending' };
+    case 'in_progress':
+      return { label: title, status: 'in_progress' };
+    case 'done':
+      return { label: title, status: 'completed' };
+    case 'skipped':
+      return { label: `${title} (skipped)`, status: 'completed' };
+    case 'failed':
+      return { label: `${title} (failed)`, status: 'pending' };
+    default:
+      return null;
+  }
 }
 
 function withAliases(input: Record<string, unknown>, aliases: Record<string, unknown>): Record<string, unknown> {

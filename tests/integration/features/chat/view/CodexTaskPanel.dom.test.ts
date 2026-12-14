@@ -158,3 +158,18 @@ it('ignores invalid or failed snapshots, renders text safely, and clears complet
   expect(ui.getByText('Tasks 1/3')).toBeDefined();
   h.placement.restoreAll();
 });
+
+it('shows the task panel for antigravity tabs and updates from TodoWrite tool calls', () => {
+  const state = new ChatState();
+  state.messages = [message([plan('agy-initial', ['completed', 'in_progress'])])];
+  const h = harness(state);
+  h.switchTo(tab('agy', state, 'antigravity'));
+  const ui = within(h.panel);
+  expect(ui.getByText('Tasks 1/2')).toBeDefined();
+  expect(ui.getByText('Working 2')).toBeDefined();
+  const updated = plan('agy-updated', ['completed', 'completed']);
+  state.lastMessage!.toolCalls!.push(updated);
+  state.recordActivity({ kind: 'tool', tool: updated });
+  expect(ui.getByText('Tasks 2/2')).toBeDefined();
+  h.placement.restoreAll();
+});
